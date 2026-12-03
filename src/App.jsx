@@ -35,6 +35,13 @@ function App() {
     setPaidBy('')
   }
 
+  const total = expenses.reduce((sum, ex) => sum + ex.amount, 0)
+  const share = people.length > 0 ? total / people.length : 0
+
+  const delateExpense = (id) =>{
+    setExpenses(expenses.filter((ex) => ex.id !== id))
+  }
+
   return (
     <div>
       <h1>SplitEasy</h1>
@@ -77,9 +84,13 @@ function App() {
         {expenses.map((ex) => (
           <li key={ex.id}>
             {ex.description} - {ex.amount} - {ex.paidBy}
+            <button onClick={() => delateExpense(ex.id)}> Delete</button>
           </li>
         ))}
       </ul>
+
+      <p>Total spent: {total}</p>
+      <p>Share per person:{share.toFixed(2)}</p>
     </div>
   )
 }
