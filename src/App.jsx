@@ -38,7 +38,7 @@ function App() {
   const total = expenses.reduce((sum, ex) => sum + ex.amount, 0)
   const share = people.length > 0 ? total / people.length : 0
 
-  const delateExpense = (id) =>{
+  const delateExpense = (id) => {
     setExpenses(expenses.filter((ex) => ex.id !== id))
   }
 
@@ -87,6 +87,25 @@ function App() {
             <button onClick={() => delateExpense(ex.id)}> Delete</button>
           </li>
         ))}
+      </ul>
+
+      <h2>Balance</h2>
+      <ul>
+        {people.map((p) => {
+          const paid = expenses
+            .filter((ex) => ex.paidBy === p)
+            .reduce((sum, ex) => sum + ex.amount, 0)
+          const balance = paid - share
+
+          return (
+            <li key={p}>
+              {p}: paid {paid},{' '}
+              {balance >= 0
+                ? `is owed ${balance.toFixed(2)}`
+                : `owes ${Math.abs(balance).toFixed(2)}`}
+            </li>
+          )
+        })}
       </ul>
 
       <p>Total spent: {total}</p>
