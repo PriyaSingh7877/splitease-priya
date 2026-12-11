@@ -47,6 +47,23 @@ app.post('/api/expenses', async (req, res) => {
   }
 })
 
+app.delete('/api/expenses/:id', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid expense id' })
+    }
+    
+    const expense = await Expense.findByIdAndDelete(req.params.id)
+    if (!expense) {
+      return res.status(404).json({ message: 'Expense not found' })
+    }
+    res.json({ message: 'Expense deleted' })
+  } catch (err) {
+    console.log(err.message)
+    res.status(500).json({ message: 'Server error' })
+  }
+})
+
 mongoose
   .connect(process.env.MONGO_URI)
   .then(() => {
