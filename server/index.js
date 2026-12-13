@@ -1,18 +1,62 @@
 const dns = require('node:dns')
 dns.setServers(['8.8.8.8', '8.8.4.4'])
 
-const Expense = require('./models/Expense')
-
-
 require('dotenv').config()
 const express = require('express')
 const mongoose = require('mongoose')
 const cors = require('cors')
+const Expense = require('./models/Expense')
+const Person = require('./models/Person')
 
 const app = express()
 app.use(cors())
 app.use(express.json())
 
+// ---------- PEOPLE ----------
+app.get('/api/people', async (req, res) => {
+  try {
+    const people = await Person.find().sort({ name: 1 })
+    res.json(people)
+  } catch (err) {
+    res.status(500).json({ message: 'Server error' })
+  }
+})
+
+app.post('/api/people', async (req, res) => {
+  try {
+    const name = (req.body.name || '').trim()
+    if (!name) {
+      return res.status(400).json({ message: 'Name is required' })
+    }
+    const existing = await Person.findOne({ name })
+    if (existing) {
+      return res.status(400).json({ message: 'Person already exists' })
+    }
+    const person = await Person.create({ name })
+    res.status(201).json(person)
+  } catch (err) {
+    res.status(500).json({ message: 'Server error' })
+  }
+})
+
+app.delete('/api/people/:id', async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid person id' })
+    }
+    const person = await Person.findByIdAndDelete(req.params.id)
+    if (!person) {
+      return res.status(404).json({ message: 'Person not found' })
+    }
+    await Expense.deleteMany({ paidBy: person.name })
+    res.json({ message: 'Person and their expenses deleted' })
+  } catch (err) {
+    console.log(err.message)
+    res.status(500).json({ message: 'Server error' })
+  }
+})
+
+// ---------- EXPENSES ----------
 app.get('/api/expenses', async (req, res) => {
   try {
     const expenses = await Expense.find().sort({ date: -1 })
@@ -32,14 +76,18 @@ app.post('/api/expenses', async (req, res) => {
     if (!(Number(amount) > 0)) {
       return res.status(400).json({ message: 'Amount must be greater than 0' })
     }
-    if (!paidBy) {
+    if (!paidBy || !paidBy.trim()) {
       return res.status(400).json({ message: 'Paid by is required' })
+    }
+    const person = await Person.findOne({ name: paidBy.trim() })
+    if (!person) {
+      return res.status(400).json({ message: 'Unknown person' })
     }
 
     const expense = await Expense.create({
       description,
       amount: Number(amount),
-      paidBy,
+      paidBy: person.name,
     })
     res.status(201).json(expense)
   } catch (err) {
@@ -61,16 +109,19 @@ app.put('/api/expenses/:id', async (req, res) => {
     if (!(Number(amount) > 0)) {
       return res.status(400).json({ message: 'Amount must be greater than 0' })
     }
-    if (!paidBy) {
+    if (!paidBy || !paidBy.trim()) {
       return res.status(400).json({ message: 'Paid by is required' })
+    }
+    const person = await Person.findOne({ name: paidBy.trim() })
+    if (!person) {
+      return res.status(400).json({ message: 'Unknown person' })
     }
 
     const expense = await Expense.findByIdAndUpdate(
       req.params.id,
-      { description, amount: Number(amount), paidBy },
+      { description, amount: Number(amount), paidBy: person.name },
       { new: true }
     )
-
     if (!expense) {
       return res.status(404).json({ message: 'Expense not found' })
     }
@@ -79,14 +130,13 @@ app.put('/api/expenses/:id', async (req, res) => {
     console.log(err.message)
     res.status(500).json({ message: 'Server error' })
   }
-}) 
+})
 
 app.delete('/api/expenses/:id', async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: 'Invalid expense id' })
     }
-
     const expense = await Expense.findByIdAndDelete(req.params.id)
     if (!expense) {
       return res.status(404).json({ message: 'Expense not found' })
