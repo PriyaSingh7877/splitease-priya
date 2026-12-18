@@ -180,6 +180,34 @@ app.post('/api/auth/register', async (req, res) => {
     res.status(500).json({ message: 'Server error' })
   }
 })
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { email, password } = req.body
+
+    if (!email || !email.trim() || !password) {
+      return res.status(400).json({ message: 'Email and password are required' })
+    }
+
+    const user = await User.findOne({ email: email.trim().toLowerCase() })
+    if (!user) {
+      return res.status(400).json({ message: 'Invalid email or password' })
+    }
+
+    const match = await bcrypt.hash(password, user.password)
+    if (!match) {
+      return res.status(400).json({ message: 'Invalid email or password' })
+    }
+
+    const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: '7d' })
+    res.json({
+      token,
+      user: { id: user._id, name: user.name, email: user.email },
+    })
+  } catch (err) {
+    console.log(err.message)
+    res.status(500).json({ message: 'Server error' })
+  }
+})
 
 mongoose
   .connect(process.env.MONGO_URI)
