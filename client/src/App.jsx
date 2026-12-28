@@ -1,61 +1,128 @@
-import React, { useState, useEffect } from 'react'
-import bgImage from './assets/bg.jpeg'
+import { useState, useEffect } from 'react'
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
+const money = (v) =>
+  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(v)
 
-function App() {
-  const [people, setPeople] = useState([])
+const box = 'rounded-xl bg-white p-4 shadow mb-4'
+const input = 'w-full rounded-lg border border-gray-300 px-3 py-2 mb-2'
+const btn = 'rounded-lg bg-emerald-700 px-4 py-2 font-semibold text-white'
+
+export default function App() {
+  const [token, setToken] = useState(localStorage.getItem('token') || '')
+  const [user, setUser] = useState(JSON.parse(localStorage.getItem('user') || 'null'))
+  const [mode, setMode] = useState('login')
+  const [auth, setAuth] = useState({ name: '', email: '', password: '' })
+  const [groups, setGroups] = useState([])
+  const [group, setGroup] = useState(null)
   const [expenses, setExpenses] = useState([])
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
+  const [settle, setSettle] = useState(null)
+  const [groupName, setGroupName] = useState('')
+  const [groupMembers, setGroupMembers] = useState('')
+  const [desc, setDesc] = useState('')
   const [amount, setAmount] = useState('')
   const [paidBy, setPaidBy] = useState('')
-  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
 
-  const request = async (path, options) => {
+  const logout = () => {
+    localStorage.removeItem('token')
+    localStorage.removeItem('user')
+    setToken('')
+    setUser(null)
+    setGroup(null)
+    setGroups([])
+  }
+
+  const request = async (path, options = {}) => {
     const res = await fetch(`${API}${path}`, {
-      headers: { 'Content-Type': 'application/json' },
       ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
     })
     const data = await res.json().catch(() => ({}))
+    if (res.status === 401 && token) logout()
     if (!res.ok) throw new Error(data.message || 'Something went wrong')
     return data
   }
 
-  const loadData = async () => {
+  const loadGroups = async () => {
     try {
-      const [p, e] = await Promise.all([request('/people'), request('/expenses')])
-      setPeople(p)
-      setExpenses(e)
+      setLoading(true)
+      setGroups(await request('/groups'))
       setError('')
     } catch (err) {
-      setError('Could not reach the server. Please try again later.')
+      setError(err.message)
     } finally {
       setLoading(false)
     }
   }
 
   useEffect(() => {
-    loadData()
-  }, [])
+    if (token) loadGroups()
+  }, [token])
 
-  const addPerson = async () => {
-    const trimmed = name.trim()
-    if (!trimmed || people.length >= 6) return
+  const refreshGroup = async (id) => {
+    const [e, s] = await Promise.all([
+      request(`/groups/${id}/expenses`),
+      request(`/groups/${id}/settlements`),
+    ])
+    setExpenses(e)
+    setSettle(s)
+  }
+
+  const openGroup = async (g) => {
     try {
-      await request('/people', { method: 'POST', body: JSON.stringify({ name: trimmed }) })
-      setName('')
-      await loadData()
+      setGroup(g)
+      setLoading(true)
+      await refreshGroup(g._id)
+      setError('')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const submitAuth = async () => {
+    try {
+      const path = mode === 'login' ? '/auth/login' : '/auth/register'
+      const body =
+        mode === 'login' ? { email: auth.email, password: auth.password } : auth
+      const data = await request(path, { method: 'POST', body: JSON.stringify(body) })
+      localStorage.setItem('token', data.token)
+      localStorage.setItem('user', JSON.stringify(data.user))
+      setToken(data.token)
+      setUser(data.user)
+      setError('')
     } catch (err) {
       setError(err.message)
     }
   }
 
-  const removePerson = async (person) => {
+  const createGroup = async () => {
     try {
-      await request(`/people/${person._id}`, { method: 'DELETE' })
-      await loadData()
+      const members = groupMembers.split(',').map((m) => m.trim()).filter(Boolean)
+      await request('/groups', {
+        method: 'POST',
+        body: JSON.stringify({ name: groupName, members }),
+      })
+      setGroupName('')
+      setGroupMembers('')
+      setError('')
+      loadGroups()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const deleteGroup = async (id) => {
+    try {
+      await request(`/groups/${id}`, { method: 'DELETE' })
+      setGroup(null)
+      loadGroups()
     } catch (err) {
       setError(err.message)
     }
@@ -63,14 +130,15 @@ function App() {
 
   const addExpense = async () => {
     try {
-      await request('/expenses', {
+      await request(`/groups/${group._id}/expenses`, {
         method: 'POST',
-        body: JSON.stringify({ description, amount: Number(amount), paidBy }),
+        body: JSON.stringify({ description: desc, amount: Number(amount), paidBy }),
       })
-      setDescription('')
+      setDesc('')
       setAmount('')
       setPaidBy('')
-      await loadData()
+      setError('')
+      await refreshGroup(group._id)
     } catch (err) {
       setError(err.message)
     }
@@ -78,269 +146,153 @@ function App() {
 
   const deleteExpense = async (id) => {
     try {
-      await request(`/expenses/${id}`, { method: 'DELETE' })
-      await loadData()
+      await request(`/groups/${group._id}/expenses/${id}`, { method: 'DELETE' })
+      await refreshGroup(group._id)
     } catch (err) {
       setError(err.message)
     }
   }
 
-  const total = expenses.reduce((sum, ex) => sum + ex.amount, 0)
-  const share = people.length > 0 ? total / people.length : 0
-
-  const formatMoney = (value) =>
-    new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency: 'INR',
-      maximumFractionDigits: 2,
-    }).format(value)
-
-  const balances = people.map((person) => {
-    const paid = expenses
-      .filter((ex) => ex.paidBy === person.name)
-      .reduce((sum, ex) => sum + ex.amount, 0)
-    return { name: person.name, paid, balance: paid - share }
-  })
   return (
-    <div className="relative min-h-screen overflow-hidden bg-[#003B2F] text-white">
-      {/* Background image with dark overlay */}
-      <div className="pointer-events-none fixed inset-0">
-        <img src={bgImage} alt="" className="h-full w-full object-cover" />
-        <div className="absolute inset-0 bg-linear-to-b from-[#003B2F]/60 via-[#003B2F]/75 to-[#001D17]/95" />
-      </div>
-
-      <div className="relative mx-auto max-w-7xl px-5 py-6 sm:px-8 lg:px-10">
-        {/* Navbar */}
-        <nav className="flex items-center justify-between border-b border-white/10 pb-6">
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
-            Split<span className="text-[#C8F2E4]">Easy</span>
-          </h1>
-          <div className="rounded-full border border-white/20 px-4 py-2 text-sm">
-            ✦ Your Group
-          </div>
-        </nav>
-
-        {loading && <p className="py-4 text-center text-white/70">Loading...</p>}
-        {error && (
-          <p className="my-4 rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-center text-red-300">
-            {error}
-          </p>
-        )}
-
-        {/* Hero */}
-        <section className="py-10">
-          <h2 className="font-serif text-6xl leading-[1.05] sm:text-7xl">
-            Split<span className="italic text-[#C8F2E4]">Easy</span>
-          </h2>
-          <p className="mt-4 max-w-md text-lg leading-8 text-white/70">
-            Add your friends and manage expenses together. Less money confusion,
-            more memories.
-          </p>
-        </section>
-
-        <div className="grid items-start gap-6 lg:grid-cols-2">
-          {/* Left column */}
-          <div className="space-y-6">
-            {/* Friends card */}
-            <section className="rounded-3xl border border-emerald-200/20 bg-black/30 p-6 shadow-2xl backdrop-blur-xl sm:p-8">
-              <div className="mb-6 flex items-center justify-between">
-                <h3 className="font-serif text-2xl">♧ Add your friends</h3>
-                <span className="text-sm text-[#C8F2E4]">{people.length}/6</span>
-              </div>
-
-              <div className="flex flex-col gap-3 sm:flex-row">
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && addPerson()}
-                  placeholder="Enter friend name..."
-                  maxLength={30}
-                  className="min-w-0 flex-1 rounded-xl border border-white/20 bg-black/30 px-5 py-4 text-white outline-none placeholder:text-white/35 focus:border-[#C8F2E4]"
-                />
-                <button
-                  onClick={addPerson}
-                  disabled={!name.trim() || people.length >= 6}
-                  className="rounded-xl bg-[#C8F2E4] px-8 py-4 font-semibold text-[#003B2F] transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  + Add
-                </button>
-              </div>
-
-              <div className="mt-6 flex flex-wrap gap-3">
-                {people.map((person) => (
-                  <div
-                    key={person._id}
-                    className="flex items-center gap-3 rounded-full border border-emerald-200/20 bg-emerald-300/10 py-2 pl-3 pr-4"
-                  >
-                    <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#C8F2E4] font-bold text-[#003B2F]">
-                      {person.name.charAt(0).toUpperCase()}
-                    </div>
-                    <span className="text-sm">{person.name}</span>
-                    <button
-                      onClick={() => removePerson(person)}
-                      className="text-white/50 hover:text-red-400"
-                      aria-label={`Remove ${person.name}`}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-                {people.length === 0 && !loading && (
-                  <p className="text-sm text-white/40">Your friends will appear here...</p>
-                )}
-              </div>
-            </section>
-
-            {/* Add expense card */}
-            <section className="rounded-3xl border border-emerald-200/20 bg-black/30 p-6 shadow-2xl backdrop-blur-xl sm:p-8">
-              <h3 className="mb-6 font-serif text-2xl">▣ Add an expense</h3>
-              <div className="space-y-4">
-                <input
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Expense description (e.g. Dinner)"
-                  className="w-full rounded-xl border border-white/20 bg-black/30 px-5 py-4 outline-none placeholder:text-white/35 focus:border-[#C8F2E4]"
-                />
-                <input
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  placeholder="Enter amount (₹)"
-                  className="w-full rounded-xl border border-white/20 bg-black/30 px-5 py-4 outline-none placeholder:text-white/35 focus:border-[#C8F2E4]"
-                />
-                <select
-                  value={paidBy}
-                  onChange={(e) => setPaidBy(e.target.value)}
-                  className="w-full rounded-xl border border-white/20 bg-[#004638] px-5 py-4 text-white outline-none focus:border-[#C8F2E4]"
-                >
-                  <option value="">Who paid?</option>
-                  {people.map((person) => (
-                    <option key={person._id} value={person.name}>
-                      {person.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  onClick={addExpense}
-                  disabled={!people.length || !description.trim() || Number(amount) <= 0 || !paidBy}
-                  className="w-full rounded-xl bg-linear-to-r from-[#C8F2E4] to-[#F21D24] py-4 font-bold text-[#003B2F] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  + Add Expense
-                </button>
-              </div>
-            </section>
-
-            {/* Recent expenses */}
-            <section className="rounded-3xl border border-emerald-200/20 bg-black/30 p-6 shadow-xl backdrop-blur-xl sm:p-8">
-              <h3 className="mb-6 font-serif text-2xl">Recent Expenses</h3>
-              <div className="space-y-4">
-                {expenses.length === 0 && !loading && (
-                  <p className="text-sm text-white/40">No expenses added yet.</p>
-                )}
-                {expenses.map((expense) => (
-                  <div
-                    key={expense._id}
-                    className="flex items-center justify-between gap-3 border-b border-white/10 pb-4"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">{expense.description}</p>
-                      <p className="mt-1 text-sm text-white/50">Paid by {expense.paidBy}</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-3">
-                      <span className="font-semibold text-[#C8F2E4]">
-                        {formatMoney(expense.amount)}
-                      </span>
-                      <button
-                        onClick={() => deleteExpense(expense._id)}
-                        className="text-sm text-red-400 hover:text-red-300"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          </div>
-
-          {/* Right column */}
-          <div className="space-y-6">
-            <section className="rounded-3xl border border-emerald-200/20 bg-black/30 p-6 shadow-2xl backdrop-blur-xl sm:p-8">
-              <div className="mb-8">
-                <p className="text-sm uppercase tracking-[0.2em] text-[#C8F2E4]">Your Group</p>
-                <h3 className="mt-2 font-serif text-3xl">Balance Summary</h3>
-                <p className="mt-2 text-sm text-white/50">See who owes whom</p>
-              </div>
-
-              <div className="space-y-4">
-                {balances.map((person) => (
-                  <div
-                    key={person.name}
-                    className="flex flex-col justify-between gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-center"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#C8F2E4] text-lg font-bold text-[#003B2F]">
-                        {person.name.charAt(0).toUpperCase()}
-                      </div>
-                      <div>
-                        <p className="font-semibold">{person.name}</p>
-                        <p className="mt-1 text-xs text-white/50">
-                          Paid: {formatMoney(person.paid)}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="text-left sm:text-right">
-                      <p className="text-sm font-semibold text-[#C8F2E4]">
-                        {person.balance >= 0
-                          ? `Owed ${formatMoney(person.balance)}`
-                          : `Owes ${formatMoney(Math.abs(person.balance))}`}
-                      </p>
-                      <span
-                        className={`mt-1 inline-block text-xs ${Math.abs(person.balance) < 0.01
-                            ? 'text-emerald-300'
-                            : person.balance > 0
-                              ? 'text-[#C8F2E4]'
-                              : 'text-red-400'
-                          }`}
-                      >
-                        {Math.abs(person.balance) < 0.01
-                          ? 'Settled up'
-                          : person.balance > 0
-                            ? 'Should receive'
-                            : 'Needs to pay'}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-                {people.length === 0 && !loading && (
-                  <p className="py-8 text-center text-sm text-white/40">
-                    Add friends to see their balances.
-                  </p>
-                )}
-              </div>
-
-              <div className="mt-8 grid grid-cols-2 gap-4 rounded-2xl border border-emerald-200/20 bg-[#004638]/70 p-5">
-                <div>
-                  <p className="text-sm text-white/50">Total Spent</p>
-                  <p className="mt-2 text-xl font-bold text-[#C8F2E4]">{formatMoney(total)}</p>
-                </div>
-                <div className="border-l border-white/20 pl-4">
-                  <p className="text-sm text-white/50">Share per Person</p>
-                  <p className="mt-2 text-xl font-bold text-[#C8F2E4]">{formatMoney(share)}</p>
-                </div>
-              </div>
-            </section>
-          </div>
+    <div className="min-h-screen bg-gray-100">
+      <div className="mx-auto max-w-xl p-4">
+        <div className="mb-4 flex items-center justify-between">
+          <h1 className="text-2xl font-bold text-emerald-800">SplitEasy</h1>
+          {token && (
+            <div className="text-sm">
+              Hi, {user?.name}{' '}
+              <button className="ml-2 underline" onClick={logout}>Logout</button>
+            </div>
+          )}
         </div>
 
-        <footer className="mt-16 border-t border-white/10 py-8 text-center text-sm text-white/40">
-          © 2026 SplitEasy. Made for friends, made for sharing.
-        </footer>
+        {error && (
+          <p className="mb-4 rounded-lg bg-red-100 p-3 text-red-700">{error}</p>
+        )}
+        {loading && <p className="mb-4 text-gray-600">Loading...</p>}
+
+        {/* LOGIN / REGISTER */}
+        {!token && (
+          <div className={box}>
+            <h2 className="mb-3 text-lg font-semibold">
+              {mode === 'login' ? 'Login' : 'Create account'}
+            </h2>
+            {mode === 'register' && (
+              <input className={input} placeholder="Name" value={auth.name}
+                onChange={(e) => setAuth({ ...auth, name: e.target.value })} />
+            )}
+            <input className={input} placeholder="Email" value={auth.email}
+              onChange={(e) => setAuth({ ...auth, email: e.target.value })} />
+            <input className={input} type="password" placeholder="Password" value={auth.password}
+              onChange={(e) => setAuth({ ...auth, password: e.target.value })} />
+            <button className={btn} onClick={submitAuth}>
+              {mode === 'login' ? 'Login' : 'Sign up'}
+            </button>
+            <button className="ml-3 underline"
+              onClick={() => setMode(mode === 'login' ? 'register' : 'login')}>
+              {mode === 'login' ? 'New here? Sign up' : 'Have an account? Login'}
+            </button>
+          </div>
+        )}
+
+        {/* GROUP LIST */}
+        {token && !group && (
+          <>
+            <div className={box}>
+              <h2 className="mb-3 text-lg font-semibold">Create a group</h2>
+              <input className={input} placeholder="Group name (e.g. Goa Trip)"
+                value={groupName} onChange={(e) => setGroupName(e.target.value)} />
+              <input className={input} placeholder="Members, comma separated (2 to 6)"
+                value={groupMembers} onChange={(e) => setGroupMembers(e.target.value)} />
+              <button className={btn} onClick={createGroup}>Create group</button>
+            </div>
+            <div className={box}>
+              <h2 className="mb-3 text-lg font-semibold">Your groups</h2>
+              {groups.length === 0 && !loading && (
+                <p className="text-gray-500">No groups yet.</p>
+              )}
+              {groups.map((g) => (
+                <button key={g._id}
+                  className="mb-2 block w-full rounded-lg border p-3 text-left hover:bg-gray-50"
+                  onClick={() => openGroup(g)}>
+                  <b>{g.name}</b>
+                  <div className="text-sm text-gray-600">{g.members.join(', ')}</div>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {/* GROUP PAGE */}
+        {token && group && (
+          <>
+            <div className="mb-3 flex items-center justify-between">
+              <button className="underline" onClick={() => { setGroup(null); setSettle(null) }}>
+                ← Back
+              </button>
+              <button className="text-red-600 underline" onClick={() => deleteGroup(group._id)}>
+                Delete group
+              </button>
+            </div>
+            <h2 className="mb-1 text-xl font-bold">{group.name}</h2>
+            <p className="mb-4 text-sm text-gray-600">{group.members.join(', ')}</p>
+
+            <div className={box}>
+              <h3 className="mb-3 font-semibold">Add an expense</h3>
+              <input className={input} placeholder="Description" value={desc}
+                onChange={(e) => setDesc(e.target.value)} />
+              <input className={input} type="number" placeholder="Amount" value={amount}
+                onChange={(e) => setAmount(e.target.value)} />
+              <select className={input} value={paidBy} onChange={(e) => setPaidBy(e.target.value)}>
+                <option value="">Who paid?</option>
+                {group.members.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
+              <button className={btn} onClick={addExpense}>Add expense</button>
+            </div>
+
+            <div className={box}>
+              <h3 className="mb-3 font-semibold">Expenses</h3>
+              {expenses.length === 0 && <p className="text-gray-500">No expenses yet.</p>}
+              {expenses.map((ex) => (
+                <div key={ex._id} className="mb-2 flex items-center justify-between border-b pb-2">
+                  <span>{ex.description} - {money(ex.amount)} (paid by {ex.paidBy})</span>
+                  <button className="text-red-600" onClick={() => deleteExpense(ex._id)}>
+                    Delete
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {settle && (
+              <div className={box}>
+                <h3 className="mb-2 font-semibold">Settle Up</h3>
+                <p className="mb-2 text-sm text-gray-600">
+                  Total {money(settle.total)} | Share per person {money(settle.share)}
+                </p>
+                {settle.balances.map((b) => (
+                  <p key={b.name} className="text-sm">
+                    {b.name}: paid {money(b.paid)},{' '}
+                    {b.balance >= 0 ? `is owed ${money(b.balance)}` : `owes ${money(-b.balance)}`}
+                  </p>
+                ))}
+                <div className="mt-3">
+                  {settle.payments.length === 0 ? (
+                    <p className="font-semibold text-emerald-700">All settled</p>
+                  ) : (
+                    settle.payments.map((p, i) => (
+                      <p key={i} className="font-semibold">
+                        {p.from} pays {p.to} {money(p.amount)}
+                      </p>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </>
+        )}
       </div>
     </div>
   )
 }
-
-export default App
