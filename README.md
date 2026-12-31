@@ -1,5 +1,4 @@
 # SplitEasy
-# SplitEasy
 
 An expense-splitting web app. Friends create a private group, add shared expenses, and SplitEasy shows each person's balance and exactly **who should pay whom**.
 
